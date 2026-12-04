@@ -1208,90 +1208,78 @@ SetBotAngles(angles)
 TargetBestEnemy()
 {
 	self endon( "disconnect" );
-  
-  while(1)
-  {
-		players = getentarray("player", "classname");
-		nearestTarget = undefined;
-		nearestDistance = 9999999999;
-		
-		
-		if(players.size > 0)
+
+	// BTD perf: the nearest-player search runs every 0.25s instead of every frame,
+	// facing still updates every frame so turning stays smooth.
+	retargetInterval = 0.25;
+	nextRetarget = 0;
+
+	while(1)
+	{
+		if(gettime() >= nextRetarget)
 		{
-		  for(i = 0; i < players.size; i++)
-		  {
-			  player = players[i];
-	//		  if(self IsEnemy(player) && isdefined(player.sessionstate) && player.sessionstate == "playing")
-			  if(isdefined(player.sessionstate) && player.sessionstate == "playing")
-			  {
-			    tempDist = DistanceSquared(self.origin, player.origin);
-			    //if closer or attacked me and can see, then set nearest
-			    //  if(tempDist < nearestDistance || (self AttackedMe(player) && self CanSee(player)))
-			    if(tempDist < nearestDistance)
-			    {
-					/*
-					 if(isDefined(nearestTarget))
-					 {  //if something has shot at me and i can see it, dont wanna go any further
-						 if(!(self AttackedMe(nearestTarget) && self CanSee(nearestTarget)))
-						{
-							 nearestDistance = tempDist;
-							 nearestTarget = player;
-						}
-					 }
-					 else //just set nearest target
+			nextRetarget = gettime() + int(retargetInterval * 1000);
+
+			players = level.players;
+			nearestTarget = undefined;
+			nearestDistance = 9999999999;
+
+			for(i = 0; i < players.size; i++)
+			{
+				player = players[i];
+				if(!isDefined(player))
+					continue;
+
+				if(isdefined(player.sessionstate) && player.sessionstate == "playing")
+				{
+					tempDist = DistanceSquared(self.origin, player.origin);
+					if(tempDist < nearestDistance)
 					{
 						nearestDistance = tempDist;
-						 nearestTarget = player;
-					}			     
-					 */
-			      
-					nearestDistance = tempDist;
-					 nearestTarget = player;
-			      
-			    }
-			  }
+						nearestTarget = player;
+					}
+				}
 			}
-		  
-		  self.bestTarget = nearestTarget;
-		
-		  //only face if allowed
-      if(self.bFaceNearestEnemy && isdefined(self.bestTarget) && !self IsStunned())
-      {
-        targetPos = self.bestTarget GetTargetablePos();
-        
-		    //calc direction of nearest target
-			  targetDirection = VectorNormalize(targetPos - self GetEyePos());
-			  
-//			  line(self GetEyePos(), targetPos, (1,0,0));
-  			
-			  //turn to face target
-//        targetAngles = vectorToAngles(targetDirection);
-//			  self SetBotAngles(VectorSmooth(self.angles, targetAngles, 0.125));
 
-        skillBias = 0.0;
-        //trace to see if we can actually see our target, if not decrease accuracy heaps
-        visTrace = bullettrace(self GetEyePos(), self.bestTarget GetEyePos(), false, self);
-        if(visTrace["fraction"] != 1)
-        {
-          skillBias = 2.0;        
-        }
-        
-        skill = (1.0 - Clamp(0.0, getdvarFloat("svr_pezbots_skill"), 1.0)) * (5.0+skillBias);
-        
-        angles = vectorToAngles(VectorNormalize(VectorSmooth(anglesToForward(self.angles), targetDirection, 0.25)));
-        //spray and pray depending on skill
-        if(skill > 0 && !isDefined(self.bIsDog) && self.bShooting)
-        {
-          angles = (angles[0]+randomfloatrange(skill*-1.0, skill), angles[1]+randomfloatrange(skill*-1.0, skill), angles[2]+randomfloatrange(skill*-1.0, skill));
-        }
-        
-        self SetBotAngles(angles);
+			self.bestTarget = nearestTarget;
+		}
 
+		// target may have died or left since the last search
+		if(isDefined(self.bestTarget) && (!isDefined(self.bestTarget.sessionstate) || self.bestTarget.sessionstate != "playing"))
+		{
+			self.bestTarget = undefined;
+			nextRetarget = 0;
+		}
+
+		//only face if allowed
+		if(self.bFaceNearestEnemy && isdefined(self.bestTarget) && !self IsStunned())
+		{
+			targetPos = self.bestTarget GetTargetablePos();
+
+			//calc direction of nearest target
+			targetDirection = VectorNormalize(targetPos - self GetEyePos());
+
+			angles = vectorToAngles(VectorNormalize(VectorSmooth(anglesToForward(self.angles), targetDirection, 0.25)));
+
+			// BTD perf: zombies never shoot, so the visibility trace and aim spray
+			// only run for bots that actually set bShooting.
+			if(isDefined(self.bShooting) && self.bShooting && !isDefined(self.bIsDog))
+			{
+				skillBias = 0.0;
+				visTrace = bullettrace(self GetEyePos(), self.bestTarget GetEyePos(), false, self);
+				if(visTrace["fraction"] != 1)
+					skillBias = 2.0;
+
+				skill = (1.0 - Clamp(0.0, getdvarFloat("svr_pezbots_skill"), 1.0)) * (5.0+skillBias);
+				if(skill > 0)
+					angles = (angles[0]+randomfloatrange(skill*-1.0, skill), angles[1]+randomfloatrange(skill*-1.0, skill), angles[2]+randomfloatrange(skill*-1.0, skill));
 			}
-	  }
-			
-    wait 0.05;
-  }
+
+			self SetBotAngles(angles);
+		}
+
+		wait 0.05;
+	}
 }
 
 ////////////////////////////////////////////////////////////
