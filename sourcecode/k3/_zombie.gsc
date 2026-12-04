@@ -61,6 +61,7 @@ precache()
 	level.zomspawntime = createdvar("btd_zombiespawntime",0.5,0.1,5,"float");
 	level.zommusic = createdvar("btd_music",1,0,1,"int");
 	level.zomdmg = createdvar("btd_zomdmg",5,1,500,"int");
+	level.zomanimdist = createdvar("btd_zomanimdist",2000,0,100000,"int");
 	level.allowragdoll = 1;
 	setDvar("scr_killcam_time",10);
 	setDvar("scr_killcam_posttime",2);
@@ -131,6 +132,7 @@ spawnzombie(health)
 	zom.attacksoundplaying = false;
 	zom.timesreset = 0;
 
+	zom thread zombie_anim_lod();
 	zom thread moveparts("tag_l_arm_",12);
 	zom thread moveparts("tag_r_arm_",12);
 	zom thread moveparts("tag_l_leg_",11);
@@ -156,19 +158,27 @@ moveparts(tag, frames)
 
 	wait 0.05;
 
+	// BTD perf: hide every frame once, then each step only swaps the
+	// previous part for the next one (2 calls instead of ~12 per step).
+	self showPart(tag + 1);
+	for(i=2;i<frames + 1;i++)
+		self hidePart(tag + i);
+
+	shown = 1;
 	show = 1;
 	forward = true;
 	while(1)
 	{
+		// BTD perf: no limb animation while no player is near this zombie
+		if(isDefined(self.animactive) && !self.animactive)
+		{
+			wait 0.25;
+			continue;
+		}
+
 		if(forward)
 		{
-			self showPart(tag + show);
-			for(i=1;i<frames + 1;i++)
-			{
-				if(i == show)
-					continue;
-				self hidePart(tag + i);
-			}
+			shown = self swappart(tag, shown, show);
 			wait 0.05;
 			show++;
 			if(show > (frames - 1))
@@ -184,15 +194,49 @@ moveparts(tag, frames)
 				wait 0.05;
 				continue;
 			}
-			self showPart(tag + show);
-			for(i=1;i<frames + 1;i++)
-			{
-				if(i == show)
-					continue;
-				self hidePart(tag + i);
-			}
+			shown = self swappart(tag, shown, show);
 			wait 0.05;
 		}
+	}
+}
+
+swappart(tag, from, to)
+{
+	if(from == to)
+		return to;
+
+	self hidePart(tag + from);
+	self showPart(tag + to);
+	return to;
+}
+
+// BTD perf: one cheap check every 0.5s per zombie decides whether its
+// limbs animate. btd_zomanimdist 0 = always animate (old behaviour).
+zombie_anim_lod()
+{
+	self endon("death");
+
+	self.animactive = true;
+	if(level.zomanimdist <= 0)
+		return;
+
+	maxdistsq = level.zomanimdist * level.zomanimdist;
+	while(1)
+	{
+		active = false;
+		for(i=0;i<level.players.size;i++)
+		{
+			player = level.players[i];
+			if(!isDefined(player) || !isDefined(player.sessionstate) || player.sessionstate != "playing")
+				continue;
+			if(DistanceSquared(player.origin, self.origin) < maxdistsq)
+			{
+				active = true;
+				break;
+			}
+		}
+		self.animactive = active;
+		wait 0.5;
 	}
 }
 
